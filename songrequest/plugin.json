@@ -4,5 +4,71 @@
   "version": "0.1.0",
   "api": 1,
   "entry": "main.py",
-  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放。"
+  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放。",
+  "settings": [
+    {
+      "key": "provider",
+      "label": "音乐平台",
+      "type": "choice",
+      "choices": [
+        [
+          "netease",
+          "网易云音乐"
+        ],
+        [
+          "spotify",
+          "Spotify"
+        ]
+      ],
+      "default": "netease"
+    },
+    {
+      "key": "prefixes",
+      "label": "触发词（逗号分隔）",
+      "type": "list",
+      "default": [
+        "点歌",
+        "点首歌",
+        "点一首",
+        "来一首",
+        "来首",
+        "play",
+        "请播放"
+      ]
+    },
+    {
+      "key": "cooldown_s",
+      "label": "两次点歌至少间隔（秒）",
+      "type": "text",
+      "default": "15"
+    },
+    {
+      "key": "netease_open",
+      "label": "网易云用什么打开",
+      "type": "choice",
+      "choices": [
+        [
+          "client",
+          "网易云客户端"
+        ],
+        [
+          "web",
+          "浏览器"
+        ]
+      ],
+      "default": "client"
+    },
+    {
+      "key": "spotify_client_id",
+      "label": "Spotify Client ID",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "key": "spotify_queue",
+      "label": "Spotify 加入队列而不是立刻播",
+      "type": "bool",
+      "default": false
+    }
+  ]
 }
