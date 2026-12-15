@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
-SEARCH_URL = "https://music.163.com/api/search/get/web"
+SEARCH_URL = "https://music.163.com/api/search/get"      # POST；/get/web 返回的是加密串
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
@@ -32,10 +32,14 @@ class Song:
 
 
 def search(client: httpx.Client, query: str) -> Song | None:
-    resp = client.get(SEARCH_URL, params={"s": query, "type": 1, "offset": 0, "limit": 5,
-                                          "total": "true"}, headers=_HEADERS, timeout=8.0)
+    resp = client.post(SEARCH_URL, data={"s": query, "type": 1, "offset": 0, "limit": 5},
+                       headers=_HEADERS, timeout=8.0)
     resp.raise_for_status()
-    songs = ((resp.json() or {}).get("result") or {}).get("songs") or []
+    body = resp.json()
+    result = body.get("result") if isinstance(body, dict) else None
+    if isinstance(result, str):          # 接口改成了加密返回：当没搜到，别崩
+        return None
+    songs = (result or {}).get("songs") or []
     for item in songs:
         sid = item.get("id")
         if not sid:
