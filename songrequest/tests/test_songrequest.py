@@ -1,0 +1,154 @@
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import main as sr  # noqa: E402
+import sr_netease  # noqa: E402
+import sr_spotify  # noqa: E402
+from sr_parse import parse_request  # noqa: E402
+
+
+@pytest.mark.parametrize("text,want", [
+    ("点歌 晴天", "晴天"),
+    ("点歌，晴天。", "晴天"),
+    ("点一首 夜曲 周杰伦", "夜曲 周杰伦"),
+    ("来首Lemon", "Lemon"),
+    ("play Shape of You", "Shape of You"),
+    ("啊 点歌 稻香", "稻香"),
+    ("点歌 晴天吧", "晴天"),
+    ("我昨天点歌了", ""),       # 不在句首不触发
+    ("点歌", ""),
+    ("点歌 " + "啊" * 50, ""),   # 太长
+    ("", ""),
+])
+def test_parse(text, want):
+    assert parse_request(text) == want
+
+
+class FakeApi:
+    def __init__(self, cfg=None):
+        self._cfg = cfg or {}
+        self.notes, self.opened = [], []
+        self.saved = 0
+
+    def config(self):
+        return self._cfg
+
+    def save_config(self):
+        self.saved += 1
+
+    def notify(self, m):
+        self.notes.append(m)
+
+    def open_uri(self, u):
+        self.opened.append(u)
+        return True
+
+
+def netease_client(songs):
+    def h(req):
+        assert req.url.host == "music.163.com"
+        return httpx.Response(200, json={"result": {"songs": songs}})
+    return httpx.Client(transport=httpx.MockTransport(h))
+
+
+def test_netease_play():
+    api = FakeApi({"cooldown_s": 0})
+    c = netease_client([{"id": 186016, "name": "晴天", "artists": [{"name": "周杰伦"}]}])
+    s = sr.SongRequest(api, c)
+    s.on_text("点歌 晴天", "speaker")
+    assert api.opened and api.opened[0].startswith("orpheus://")
+    assert "晴天 - 周杰伦" in api.notes[-1]
+
+
+def test_netease_orpheus_payload():
+    import base64
+    uri = sr_netease.play_uri(sr_netease.Song("1", "a", "b"))
+    data = json.loads(base64.b64decode(uri[len("orpheus://"):]))
+    assert data == {"type": "song", "id": "1", "cmd": "play"}
+
+
+def test_netease_no_result_and_channel_and_cooldown():
+    api = FakeApi({"cooldown_s": 60, "channels": ["speaker"]})
+    s = sr.SongRequest(api, netease_client([]))
+    s.on_text("点歌 xx", "mic")            # 通道不在名单
+    assert not api.notes
+    s.on_text("点歌 xx", "speaker")
+    assert "没搜到" in api.notes[-1]
+    n = len(api.notes)
+    s.on_text("点歌 yy", "speaker")        # 冷却中
+    assert len(api.notes) == n
+
+
+def test_netease_network_error_is_reported():
+    def h(req):
+        raise httpx.ConnectError("x")
+    api = FakeApi({"cooldown_s": 0})
+    sr.SongRequest(api, httpx.Client(transport=httpx.MockTransport(h))).on_text("点歌 a", "mic")
+    assert "网络出错" in api.notes[-1]
+
+
+def spotify_api(play_status=204, reason=""):
+    calls = []
+
+    def h(req):
+        calls.append((req.method, req.url.path))
+        if req.url.host == "accounts.spotify.com":
+            return httpx.Response(200, json={"access_token": "A", "expires_in": 3600})
+        if req.url.path == "/v1/search":
+            return httpx.Response(200, json={"tracks": {"items": [
+                {"uri": "spotify:track:1", "name": "Lemon", "artists": [{"name": "米津玄師"}]}]}})
+        if req.url.path in ("/v1/me/player/play", "/v1/me/player/queue"):
+            if play_status == 204:
+                return httpx.Response(204)
+            return httpx.Response(play_status, json={"error": {"reason": reason}})
+        return httpx.Response(404)
+    return httpx.Client(transport=httpx.MockTransport(h)), calls
+
+
+def test_spotify_play_and_queue():
+    api = FakeApi({"cooldown_s": 0, "provider": "spotify", "spotify_client_id": "cid",
+                   "spotify_refresh_token": "R", "spotify_queue": True})
+    c, calls = spotify_api()
+    sr.SongRequest(api, c).on_text("点歌 Lemon", "mic")
+    assert ("POST", "/v1/me/player/queue") in calls
+    assert "Lemon" in api.notes[-1]
+
+
+def test_spotify_premium_falls_back_to_desktop():
+    api = FakeApi({"cooldown_s": 0, "provider": "spotify", "spotify_client_id": "cid",
+                   "spotify_refresh_token": "R"})
+    c, _ = spotify_api(403, "PREMIUM_REQUIRED")
+    sr.SongRequest(api, c).on_text("点歌 Lemon", "mic")
+    assert api.opened == ["spotify:track:1"]
+
+
+def test_spotify_needs_client_id_and_login():
+    api = FakeApi({"cooldown_s": 0, "provider": "spotify"})
+    c, _ = spotify_api()
+    s = sr.SongRequest(api, c)
+    s.on_text("点歌 a", "mic")
+    assert "Client ID" in api.notes[-1]
+
+
+def test_pkce_challenge_matches_verifier():
+    import base64
+    import hashlib
+    v, ch = sr_spotify.make_pkce()
+    assert 43 <= len(v) <= 128
+    assert ch == base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).decode().rstrip("=")
+
+
+def test_refresh_token_saved():
+    api = FakeApi({"provider": "spotify", "spotify_client_id": "c"})
+    def h(req):
+        return httpx.Response(200, json={"access_token": "A", "refresh_token": "NEW", "expires_in": 60})
+    s = sr.SongRequest(api, httpx.Client(transport=httpx.MockTransport(h)))
+    s.spotify.exchange_code("code", "ver")
+    assert api.config()["spotify_refresh_token"] == "NEW" and api.saved == 1
