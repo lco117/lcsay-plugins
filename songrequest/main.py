@@ -93,8 +93,10 @@ class SongRequest:
                else netease.play_uri(song))
         if self.api.open_uri(uri):
             self.api.notify(f"点歌：{song.label()}")
+        elif uri.startswith("orpheus://") and self.api.open_uri(netease.web_uri(song)):
+            self.api.notify(f"点歌：{song.label()}（没装网易云客户端，用浏览器打开）")
         else:
-            self.api.notify(f"找到了 {song.label()}，但打不开网易云客户端")
+            self.api.notify(f"找到了 {song.label()}，但打不开网易云")
 
     def _spotify(self, query: str) -> None:
         cfg = self.api.config()
