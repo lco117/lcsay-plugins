@@ -20,6 +20,7 @@ import time
 import httpx
 import sr_netease as netease
 import sr_spotify as spotify
+import sr_websearch as websearch
 from sr_parse import DEFAULT_PREFIXES, parse_request
 
 DEFAULTS = {
@@ -31,6 +32,7 @@ DEFAULTS = {
     "netease_open": "client",
     "spotify_client_id": "",
     "spotify_refresh_token": "",
+    "search_urls": {},            # 覆盖搜索页地址：{"qishui": "https://…{q}…"}
 }
 
 
@@ -76,6 +78,8 @@ class SongRequest:
         try:
             if provider == "spotify":
                 self._spotify(query)
+            elif provider in websearch.PROVIDERS:
+                self._web(provider, query)
             else:
                 self._netease(query)
         except httpx.HTTPError as exc:
@@ -97,6 +101,14 @@ class SongRequest:
             self.api.notify(f"点歌：{song.label()}（没装网易云客户端，用浏览器打开）")
         else:
             self.api.notify(f"找到了 {song.label()}，但打不开网易云")
+
+    def _web(self, provider: str, query: str) -> None:
+        name = websearch.PROVIDERS[provider][0]
+        url = websearch.search_url(provider, query, self.api.config().get("search_urls"))
+        if self.api.open_uri(url):
+            self.api.notify(f"点歌：在{name}里搜「{query}」（打开了搜索页）")
+        else:
+            self.api.notify(f"{name}的搜索页打不开")
 
     def _spotify(self, query: str) -> None:
         cfg = self.api.config()

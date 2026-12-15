@@ -152,3 +152,11 @@ def test_refresh_token_saved():
     s = sr.SongRequest(api, httpx.Client(transport=httpx.MockTransport(h)))
     s.spotify.exchange_code("code", "ver")
     assert api.config()["spotify_refresh_token"] == "NEW" and api.saved == 1
+
+
+@pytest.mark.parametrize("provider,host", [("qqmusic", "y.qq.com"), ("qishui", "douyin.com"),
+                                            ("sogou", "sogou.com")])
+def test_web_search_providers(provider, host):
+    api = FakeApi({"cooldown_s": 0, "provider": provider})
+    sr.SongRequest(api, netease_client([])).on_text("点歌 晴天 周杰伦", "mic")
+    assert host in api.opened[0] and "%E6%99%B4%E5%A4%A9" in api.opened[0]
