@@ -18,6 +18,7 @@ import threading
 import time
 
 import httpx
+import sr_lyrics as lyrics
 import sr_netease as netease
 import sr_spotify as spotify
 import sr_websearch as websearch
@@ -30,6 +31,7 @@ DEFAULTS = {
     "skip_vip": True,             # 网易云：避开会员专享、要单买的版本（客户端放不出来）
     "show_tips": True,            # 点歌成功时在软件里提示一句（出错的提示一直会有）
     "fallback_page": True,        # 网易云没搜到可播的：打开网页搜索页让你自己挑
+    "lyric_offset_s": "0",        # 歌词提前（正）或延后（负）几秒：播放进度是估的，可以在这里校
     "cooldown_s": 15,
     "spotify_queue": False,
     "netease_open": "client",
@@ -52,6 +54,7 @@ class SongRequest:
         self._last = 0.0
         self._busy = threading.Lock()
         self._login_started = False
+        self.lyrics = lyrics.Lyrics(self.http)
         self.spotify = spotify.Spotify(
             self.http, cfg.get("spotify_client_id", ""), cfg.get("spotify_refresh_token", ""),
             on_refresh_token=self._save_refresh)
@@ -127,6 +130,29 @@ class SongRequest:
         """成功的提示可以在设置里关掉；失败的提示不受影响。"""
         if self.cfg()["show_tips"]:
             self.api.notify(message)
+
+    # ---------- 看板变量：歌名、歌手、上一句 / 当前 / 下一句歌词 ----------
+    BOARD_ITEMS = [("song", "歌名"), ("artist", "歌手"), ("lyric_prev", "上一句歌词"),
+                   ("lyric_now", "当前歌词"), ("lyric_next", "下一句歌词")]
+
+    def board(self, ctx: dict) -> dict:
+        """看板每秒来问一次：只读缓存，歌词在后台取。没在放（ctx 里没有歌名）就都是空。"""
+        song = str(ctx.get("song") or "")
+        artist = str(ctx.get("artist") or "")
+        out = {"song": song, "artist": artist,
+               "lyric_prev": "", "lyric_now": "", "lyric_next": ""}
+        seconds = ctx.get("seconds")
+        if not song or seconds is None:
+            return out
+        lines = self.lyrics.lines(song, artist)
+        if lines:
+            try:
+                shift = float(str(self.cfg()["lyric_offset_s"]).replace(",", ".") or 0)
+            except ValueError:
+                shift = 0.0
+            out["lyric_prev"], out["lyric_now"], out["lyric_next"] = lyrics.pick_lines(
+                lines, float(seconds) + shift)
+        return out
 
     # ---------- 插件页上的「连接 / 检测」 ----------
     def status(self) -> list[dict]:
@@ -224,6 +250,7 @@ def register(api) -> None:
     _instance = SongRequest(api)
     api.on_text(_instance.on_text)
     api.on_status(_instance.status)
+    api.board_variables("点歌", SongRequest.BOARD_ITEMS, _instance.board)
 
 
 def unregister() -> None:

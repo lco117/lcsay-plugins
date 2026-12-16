@@ -135,6 +135,63 @@ def test_status_rows_report_connection_and_client(monkeypatch):
     assert sp.status()[0]["state"] == "bad"                # 没填 Client ID
 
 
+def test_parse_lrc_and_pick_lines():
+    import sr_lyrics
+    lrc = ("[00:00.00] 作词 : 某人\n[00:00.50]作曲 : 某人\n[00:10.00]第一句\n"
+           "[00:20.50]第二句\n[00:30.00][00:50.00]副歌\n[01:00.000]尾声\n")
+    lines = sr_lyrics.parse_lrc(lrc)
+    assert [w for _, w in lines] == ["第一句", "第二句", "副歌", "副歌", "尾声"]   # 署名行去掉，多时间戳展开
+    assert sr_lyrics.pick_lines(lines, 5) == ("", "", "第一句")                  # 还没唱
+    assert sr_lyrics.pick_lines(lines, 12) == ("", "第一句", "第二句")
+    assert sr_lyrics.pick_lines(lines, 25) == ("第一句", "第二句", "副歌")
+    assert sr_lyrics.pick_lines(lines, 999) == ("副歌", "尾声", "")
+    assert sr_lyrics.pick_lines([], 3) == ("", "", "")
+
+
+def lyric_client(has_lyric=True):
+    def h(req):
+        if "cloudsearch" in req.url.path:
+            return httpx.Response(200, json={"result": {"songs": [
+                {"id": 7, "name": "晴天", "ar": [{"name": "周杰伦"}], "pop": 90},
+                {"id": 8, "name": "晴天", "ar": [{"name": "别人"}], "pop": 50}]}})
+        assert req.url.params["id"] in ("7", "8")
+        text = "[00:05.00]故事的小黄花\n[00:10.00]从出生那年就飘着" if has_lyric else ""
+        return httpx.Response(200, json={"lrc": {"lyric": text}})
+    return httpx.Client(transport=httpx.MockTransport(h))
+
+
+def test_board_variables_follow_playback_and_fetch_in_background():
+    import time
+    api = FakeApi({"cooldown_s": 0})
+    s = sr.SongRequest(api, lyric_client())
+    ctx = {"song": "晴天", "artist": "周杰伦", "seconds": 7.0}
+    first = s.board(ctx)                                   # 第一次：歌词还在后台取，先只有歌名歌手
+    assert first["song"] == "晴天" and first["artist"] == "周杰伦" and first["lyric_now"] == ""
+    for _ in range(100):
+        if s.lyrics.ready("晴天", "周杰伦"):
+            break
+        time.sleep(0.02)
+    got = s.board(ctx)
+    assert (got["lyric_prev"], got["lyric_now"], got["lyric_next"]) == (
+        "", "故事的小黄花", "从出生那年就飘着")
+    api._cfg["lyric_offset_s"] = "4"                       # 提前 4 秒：7+4=11 秒该唱第二句
+    assert s.board(ctx)["lyric_now"] == "从出生那年就飘着"
+    assert s.board({"song": "", "artist": "", "seconds": None})["lyric_now"] == ""   # 没在放
+
+
+def test_missing_lyrics_do_not_break_the_board():
+    import time
+    s = sr.SongRequest(FakeApi({}), lyric_client(has_lyric=False))
+    ctx = {"song": "冷门歌", "artist": "无名", "seconds": 3.0}
+    s.board(ctx)
+    for _ in range(100):
+        if s.lyrics.ready("冷门歌", "无名"):
+            break
+        time.sleep(0.02)
+    out = s.board(ctx)
+    assert out["song"] == "冷门歌" and out["lyric_now"] == ""
+
+
 def test_netease_orpheus_payload():
     import base64
     uri = sr_netease.play_uri(sr_netease.Song("1", "a", "b"))

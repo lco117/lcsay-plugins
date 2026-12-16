@@ -1,10 +1,10 @@
 {
   "id": "songrequest",
   "name": "点歌",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "api": 1,
   "entry": "main.py",
-  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放。",
+  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；还能把正在放的歌名、歌手和歌词放进气泡看板。",
   "settings": [
     {
       "key": "provider",
@@ -85,6 +85,12 @@
         "play",
         "请播放"
       ]
+    },
+    {
+      "key": "lyric_offset_s",
+      "label": "歌词时间偏移（秒，正数提前、负数延后）",
+      "type": "text",
+      "default": "0"
     },
     {
       "key": "cooldown_s",
