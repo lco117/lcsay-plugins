@@ -80,6 +80,20 @@ def test_settings_page_save_does_not_lose_defaults():
     assert api.opened and "晴天" in api.notes[-1]
 
 
+def test_netease_skips_vip_only_and_prefers_exact_title():
+    """排第一的是会员专享的钢琴版（客户端放不出来，会接着放上一首）：要选能放的、歌名一致的。"""
+    songs = [
+        {"id": 1, "name": "稻香 (钢琴版)", "ar": [{"name": "甲"}], "fee": 1, "pop": 100},
+        {"id": 2, "name": "稻香(治愈版)", "ar": [{"name": "乙"}], "fee": 8, "pop": 90},
+        {"id": 3, "name": "稻香", "ar": [{"name": "丙"}], "fee": 8, "pop": 85},
+        {"id": 4, "name": "稻香", "ar": [{"name": "丁"}], "fee": 1, "pop": 100},
+    ]
+    got = sr_netease.search(netease_client(songs), "稻香")
+    assert (got.id, got.artist) == ("3", "丙")
+    only_vip = [{"id": 9, "name": "稻香", "ar": [{"name": "戊"}], "fee": 1, "pop": 50}]
+    assert sr_netease.search(netease_client(only_vip), "稻香").id == "9"   # 只有它就还是给它
+
+
 def test_netease_orpheus_payload():
     import base64
     uri = sr_netease.play_uri(sr_netease.Song("1", "a", "b"))

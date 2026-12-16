@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
-SEARCH_URL = "https://music.163.com/api/search/get"      # POST；/get/web 返回的是加密串
+SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"   # POST；比 /search/get 多带热度（pop）和版权（fee）
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
@@ -31,23 +31,44 @@ class Song:
         return f"{self.title} - {self.artist}" if self.artist else self.title
 
 
+def _artist_of(item: dict) -> str:
+    artists = item.get("ar") or item.get("artists") or []
+    return "/".join(str(a.get("name", "")) for a in artists if a.get("name"))
+
+
+def _score(item: dict, query: str) -> float:
+    """挑哪一首：网易云排第一的常常是翻唱，或者只有会员能放的版本（客户端放不出来，
+    会接着放上一首——曾经点「稻香」放出了「红尘客栈」）。所以：
+    会员专享（fee 1）、要买专辑（fee 4）的大幅降权；歌名和关键词一模一样的加分；
+    带「(钢琴版)」「(Live)」这类括号后缀的略降；其余看热度。"""
+    title = str(item.get("name", "")).strip()
+    key = query.strip().lower()
+    score = float(item.get("pop") or 0) / 10.0
+    if title.lower() == key:
+        score += 100
+    elif key and key in title.lower():
+        score += 20
+    if any(m in title for m in ("(", "（", "《")) and title.lower() != key:
+        score -= 10
+    if item.get("fee") in (1, 4):
+        score -= 200
+    return score
+
+
 def search(client: httpx.Client, query: str) -> Song | None:
-    resp = client.post(SEARCH_URL, data={"s": query, "type": 1, "offset": 0, "limit": 5},
+    resp = client.post(SEARCH_URL, data={"s": query, "type": 1, "offset": 0, "limit": 20},
                        headers=_HEADERS, timeout=8.0)
     resp.raise_for_status()
     body = resp.json()
     result = body.get("result") if isinstance(body, dict) else None
     if isinstance(result, str):          # 接口改成了加密返回：当没搜到，别崩
         return None
-    songs = (result or {}).get("songs") or []
-    for item in songs:
-        sid = item.get("id")
-        if not sid:
-            continue
-        artists = item.get("artists") or item.get("ar") or []
-        artist = "/".join(str(a.get("name", "")) for a in artists if a.get("name"))
-        return Song(str(sid), str(item.get("name", "")), artist)
-    return None
+    songs = [x for x in ((result or {}).get("songs") or []) if isinstance(x, dict) and x.get("id")]
+    if not songs:
+        return None
+    # sorted 是稳定排序：分数相同的保持网易云自己的先后
+    best = sorted(songs, key=lambda item: -_score(item, query))[0]
+    return Song(str(best["id"]), str(best.get("name", "")), _artist_of(best))
 
 
 def play_uri(song: Song) -> str:
