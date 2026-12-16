@@ -1,7 +1,7 @@
 {
   "id": "songrequest",
   "name": "点歌",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "api": 1,
   "entry": "main.py",
   "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放。",

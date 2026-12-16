@@ -64,11 +64,15 @@ class SongRequest:
             return
         now = time.time()
         if now - self._last < float(cfg["cooldown_s"]):
+            self.api.log.info("听到点歌「%s」，但还在冷却（%s 秒内只点一次），忽略", query,
+                              cfg["cooldown_s"])
             return
         if not self._busy.acquire(blocking=False):
+            self.api.log.info("听到点歌「%s」，但上一首还在处理，忽略", query)
             return
         try:
             self._last = now
+            self.api.log.info("听到点歌：%s（%s，%s）", query, cfg["provider"], channel)
             self.handle(query)
         finally:
             self._busy.release()

@@ -1,4 +1,5 @@
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class FakeApi:
     def __init__(self, cfg=None):
         self._cfg = cfg or {}
         self.notes, self.opened = [], []
+        self.log = logging.getLogger("test.songrequest")
         self.saved = 0
 
     def config(self):
