@@ -69,6 +69,17 @@ def test_netease_play():
     assert "晴天 - 周杰伦" in api.notes[-1]
 
 
+def test_settings_page_save_does_not_lose_defaults():
+    """设置页保存后宿主让配置对象重读磁盘：只剩用户改过的几项，默认值要自己补回来。"""
+    api = FakeApi({"cooldown_s": 0})
+    c = netease_client([{"id": 1, "name": "晴天", "artists": [{"name": "周杰伦"}]}])
+    s = sr.SongRequest(api, c)
+    api._cfg.clear()
+    api._cfg["spotify_queue"] = True                      # 磁盘上只有用户填过的项
+    s.on_text("点歌 晴天", "mic")
+    assert api.opened and "晴天" in api.notes[-1]
+
+
 def test_netease_orpheus_payload():
     import base64
     uri = sr_netease.play_uri(sr_netease.Song("1", "a", "b"))

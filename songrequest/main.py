@@ -50,13 +50,18 @@ class SongRequest:
             self.http, cfg.get("spotify_client_id", ""), cfg.get("spotify_refresh_token", ""),
             on_refresh_token=self._save_refresh)
 
+    def cfg(self) -> dict:
+        """当前配置，缺的项用默认值补上。每次都重新合并：设置页保存后宿主会让配置对象
+        重读磁盘，启动时写进去的默认值就没了（曾因此点歌报 KeyError: 'channels'）。"""
+        return {**DEFAULTS, **self.api.config()}
+
     def _save_refresh(self, token: str) -> None:
         self.api.config()["spotify_refresh_token"] = token
         self.api.save_config()
 
     # ---------- 入口 ----------
     def on_text(self, text: str, channel: str) -> None:
-        cfg = self.api.config()
+        cfg = self.cfg()
         if channel not in cfg["channels"]:
             return
         query = parse_request(text, cfg["prefixes"])
@@ -78,7 +83,7 @@ class SongRequest:
             self._busy.release()
 
     def handle(self, query: str) -> None:
-        provider = self.api.config()["provider"]
+        provider = self.cfg()["provider"]
         try:
             if provider == "spotify":
                 self._spotify(query)
@@ -97,7 +102,7 @@ class SongRequest:
         if song is None:
             self.api.notify(f"网易云没搜到「{query}」")
             return
-        uri = (netease.web_uri(song) if self.api.config()["netease_open"] == "web"
+        uri = (netease.web_uri(song) if self.cfg()["netease_open"] == "web"
                else netease.play_uri(song))
         if self.api.open_uri(uri):
             self.api.notify(f"点歌：{song.label()}")
@@ -108,14 +113,14 @@ class SongRequest:
 
     def _web(self, provider: str, query: str) -> None:
         name = websearch.PROVIDERS[provider][0]
-        url = websearch.search_url(provider, query, self.api.config().get("search_urls"))
+        url = websearch.search_url(provider, query, self.cfg().get("search_urls"))
         if self.api.open_uri(url):
             self.api.notify(f"点歌：在{name}里搜「{query}」（打开了搜索页）")
         else:
             self.api.notify(f"{name}的搜索页打不开")
 
     def _spotify(self, query: str) -> None:
-        cfg = self.api.config()
+        cfg = self.cfg()
         if not cfg["spotify_client_id"]:
             self.api.notify("还没填 Spotify 的 Client ID（见插件配置）")
             return
@@ -145,7 +150,7 @@ class SongRequest:
 
         def work() -> None:
             try:
-                got = spotify.run_login(self.api.config()["spotify_client_id"],
+                got = spotify.run_login(self.cfg()["spotify_client_id"],
                                         self.api.open_uri)
                 if got:
                     self.spotify.exchange_code(*got)
