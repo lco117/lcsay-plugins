@@ -26,7 +26,10 @@ from sr_parse import DEFAULT_PREFIXES, parse_request
 DEFAULTS = {
     "provider": "netease",
     "prefixes": DEFAULT_PREFIXES,
-    "channels": ["mic", "speaker"],
+    "listen": "both",             # both | mic | speaker：听谁说的
+    "skip_vip": True,             # 网易云：避开会员专享、要单买的版本（客户端放不出来）
+    "show_tips": True,            # 点歌成功时在软件里提示一句（出错的提示一直会有）
+    "fallback_page": True,        # 网易云没搜到可播的：打开网页搜索页让你自己挑
     "cooldown_s": 15,
     "spotify_queue": False,
     "netease_open": "client",
@@ -41,6 +44,9 @@ class SongRequest:
         self.api = api
         self.http = client or httpx.Client()
         cfg = api.config()
+        old = cfg.get("channels")                        # 0.1.1 及以前的写法：通道列表
+        if "listen" not in cfg and isinstance(old, list) and len(old) == 1:
+            cfg["listen"] = "speaker" if old == ["speaker"] else "mic"
         for k, v in DEFAULTS.items():
             cfg.setdefault(k, v)
         self._last = 0.0
@@ -62,7 +68,9 @@ class SongRequest:
     # ---------- 入口 ----------
     def on_text(self, text: str, channel: str) -> None:
         cfg = self.cfg()
-        if channel not in cfg["channels"]:
+        heard = {"mic": ["mic"], "speaker": ["speaker"]}.get(str(cfg["listen"]),
+                                                              ["mic", "speaker"])
+        if channel not in heard:
             return
         query = parse_request(text, cfg["prefixes"])
         if not query:
@@ -98,24 +106,67 @@ class SongRequest:
 
     # ---------- 各平台 ----------
     def _netease(self, query: str) -> None:
-        song = netease.search(self.http, query)
+        cfg = self.cfg()
+        song = netease.search(self.http, query, bool(cfg["skip_vip"]))
         if song is None:
-            self.api.notify(f"网易云没搜到「{query}」")
+            if cfg["fallback_page"] and self.api.open_uri(netease.search_page_uri(query)):
+                self.api.notify(f"网易云没搜到「{query}」，打开了搜索页")
+            else:
+                self.api.notify(f"网易云没搜到「{query}」")
             return
         uri = (netease.web_uri(song) if self.cfg()["netease_open"] == "web"
                else netease.play_uri(song))
         if self.api.open_uri(uri):
-            self.api.notify(f"点歌：{song.label()}")
+            self._tip(f"点歌：{song.label()}")
         elif uri.startswith("orpheus://") and self.api.open_uri(netease.web_uri(song)):
-            self.api.notify(f"点歌：{song.label()}（没装网易云客户端，用浏览器打开）")
+            self._tip(f"点歌：{song.label()}（没装网易云客户端，用浏览器打开）")
         else:
             self.api.notify(f"找到了 {song.label()}，但打不开网易云")
+
+    def _tip(self, message: str) -> None:
+        """成功的提示可以在设置里关掉；失败的提示不受影响。"""
+        if self.cfg()["show_tips"]:
+            self.api.notify(message)
+
+    # ---------- 插件页上的「连接 / 检测」 ----------
+    def status(self) -> list[dict]:
+        cfg = self.cfg()
+        provider = cfg["provider"]
+        rows: list[dict] = []
+        if provider == "spotify":
+            if not cfg["spotify_client_id"]:
+                rows.append({"name": "Spotify", "state": "bad",
+                             "text": "还没填 Client ID（下面的配置里填）"})
+            elif self.spotify.signed_in:
+                rows.append({"name": "Spotify", "state": "ok", "text": "已登录"})
+            else:
+                rows.append({"name": "Spotify", "state": "warn",
+                             "text": "已填 Client ID，第一次点歌时会打开浏览器授权"})
+        elif provider in websearch.PROVIDERS:
+            rows.append({"name": websearch.PROVIDERS[provider][0], "state": "ok",
+                         "text": "只会打开搜索页，不需要连接"})
+        else:
+            ok, _ms, text = netease.ping(self.http)
+            rows.append({"name": "网易云搜索", "state": "ok" if ok else "bad", "text": text})
+            if netease.client_installed():
+                rows.append({"name": "网易云客户端", "state": "ok",
+                             "text": "已检测到，点歌会直接在客户端里播放"})
+            elif cfg["netease_open"] == "web":
+                rows.append({"name": "网易云客户端", "state": "ok",
+                             "text": "没检测到，但你选了用浏览器打开"})
+            else:
+                rows.append({"name": "网易云客户端", "state": "warn",
+                             "text": "没检测到：点歌会改用浏览器打开"})
+        heard = {"mic": "只听我自己", "speaker": "只听别人（扬声器通道）"}.get(
+            str(cfg["listen"]), "我自己和别人都听")
+        rows.append({"name": "监听范围", "state": "ok", "text": heard})
+        return rows
 
     def _web(self, provider: str, query: str) -> None:
         name = websearch.PROVIDERS[provider][0]
         url = websearch.search_url(provider, query, self.cfg().get("search_urls"))
         if self.api.open_uri(url):
-            self.api.notify(f"点歌：在{name}里搜「{query}」（打开了搜索页）")
+            self._tip(f"点歌：在{name}里搜「{query}」（打开了搜索页）")
         else:
             self.api.notify(f"{name}的搜索页打不开")
 
@@ -133,12 +184,12 @@ class SongRequest:
             return
         try:
             self.spotify.play(song, queue=bool(cfg["spotify_queue"]))
-            self.api.notify(f"点歌：{song.label()}")
+            self._tip(f"点歌：{song.label()}")
         except spotify.SpotifyError as exc:
             if exc.reason in ("PREMIUM_REQUIRED", "NO_ACTIVE_DEVICE") or exc.status == 404:
                 # 不是 Premium 或没有活动设备：让桌面端自己打开这首
                 if self.api.open_uri(song.id):
-                    self.api.notify(f"点歌：{song.label()}（用 Spotify 客户端打开）")
+                    self._tip(f"点歌：{song.label()}（用 Spotify 客户端打开）")
                     return
             raise
 
@@ -172,6 +223,7 @@ def register(api) -> None:
     global _instance
     _instance = SongRequest(api)
     api.on_text(_instance.on_text)
+    api.on_status(_instance.status)
 
 
 def unregister() -> None:

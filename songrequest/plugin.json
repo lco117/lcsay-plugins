@@ -1,7 +1,7 @@
 {
   "id": "songrequest",
   "name": "点歌",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "api": 1,
   "entry": "main.py",
   "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放。",
@@ -33,6 +33,44 @@
         ]
       ],
       "default": "netease"
+    },
+    {
+      "key": "listen",
+      "label": "听谁说的点歌",
+      "type": "choice",
+      "choices": [
+        [
+          "both",
+          "我自己和别人都听"
+        ],
+        [
+          "mic",
+          "只听我自己（麦克风）"
+        ],
+        [
+          "speaker",
+          "只听别人（扬声器通道）"
+        ]
+      ],
+      "default": "both"
+    },
+    {
+      "key": "skip_vip",
+      "label": "网易云：避开会员专享的版本",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "fallback_page",
+      "label": "网易云没搜到时，打开搜索页让我自己挑",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "show_tips",
+      "label": "点歌成功时在软件里提示",
+      "type": "bool",
+      "default": true
     },
     {
       "key": "prefixes",

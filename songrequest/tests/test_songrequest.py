@@ -94,6 +94,47 @@ def test_netease_skips_vip_only_and_prefers_exact_title():
     assert sr_netease.search(netease_client(only_vip), "稻香").id == "9"   # 只有它就还是给它
 
 
+def test_listen_tips_and_fallback_page_options():
+    song = [{"id": 5, "name": "晴天", "ar": [{"name": "甲"}], "fee": 0}]
+    api = FakeApi({"cooldown_s": 0, "listen": "mic", "show_tips": False})
+    s = sr.SongRequest(api, netease_client(song))
+    s.on_text("点歌 晴天", "speaker")                      # 只听我自己：别人说的不理
+    assert not api.opened
+    s.on_text("点歌 晴天", "mic")
+    assert api.opened and not api.notes                    # 成功的提示关掉了
+    api2 = FakeApi({"cooldown_s": 0})
+    sr.SongRequest(api2, netease_client([])).on_text("点歌 xx", "mic")
+    assert "music.163.com/#/search" in api2.opened[-1] and "搜索页" in api2.notes[-1]
+    api3 = FakeApi({"cooldown_s": 0, "fallback_page": False})
+    sr.SongRequest(api3, netease_client([])).on_text("点歌 xx", "mic")
+    assert not api3.opened and "没搜到" in api3.notes[-1]
+
+
+def test_skip_vip_can_be_turned_off():
+    songs = [{"id": 1, "name": "稻香", "ar": [], "fee": 1, "pop": 100},
+             {"id": 2, "name": "稻香 (Live)", "ar": [], "fee": 8, "pop": 10}]
+    assert sr_netease.search(netease_client(songs), "稻香").id == "2"
+    assert sr_netease.search(netease_client(songs), "稻香", skip_vip=False).id == "1"
+
+
+def test_status_rows_report_connection_and_client(monkeypatch):
+    api = FakeApi({})
+    s = sr.SongRequest(api, netease_client([]))
+    monkeypatch.setattr(sr_netease, "client_installed", lambda: False)
+    rows = {r["name"]: r for r in s.status()}
+    assert rows["网易云搜索"]["state"] == "ok" and "ms" in rows["网易云搜索"]["text"]
+    assert rows["网易云客户端"]["state"] == "warn"
+    monkeypatch.setattr(sr_netease, "client_installed", lambda: True)
+    assert {r["name"]: r for r in s.status()}["网易云客户端"]["state"] == "ok"
+
+    def boom(req):
+        raise httpx.ConnectError("down")
+    bad = sr.SongRequest(FakeApi({}), httpx.Client(transport=httpx.MockTransport(boom)))
+    assert {r["name"]: r for r in bad.status()}["网易云搜索"]["state"] == "bad"
+    sp = sr.SongRequest(FakeApi({"provider": "spotify"}), netease_client([]))
+    assert sp.status()[0]["state"] == "bad"                # 没填 Client ID
+
+
 def test_netease_orpheus_payload():
     import base64
     uri = sr_netease.play_uri(sr_netease.Song("1", "a", "b"))

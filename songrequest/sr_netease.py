@@ -36,7 +36,7 @@ def _artist_of(item: dict) -> str:
     return "/".join(str(a.get("name", "")) for a in artists if a.get("name"))
 
 
-def _score(item: dict, query: str) -> float:
+def _score(item: dict, query: str, skip_vip: bool = True) -> float:
     """挑哪一首：网易云排第一的常常是翻唱，或者只有会员能放的版本（客户端放不出来，
     会接着放上一首——曾经点「稻香」放出了「红尘客栈」）。所以：
     会员专享（fee 1）、要买专辑（fee 4）的大幅降权；歌名和关键词一模一样的加分；
@@ -50,12 +50,12 @@ def _score(item: dict, query: str) -> float:
         score += 20
     if any(m in title for m in ("(", "（", "《")) and title.lower() != key:
         score -= 10
-    if item.get("fee") in (1, 4):
+    if skip_vip and item.get("fee") in (1, 4):
         score -= 200
     return score
 
 
-def search(client: httpx.Client, query: str) -> Song | None:
+def search(client: httpx.Client, query: str, skip_vip: bool = True) -> Song | None:
     resp = client.post(SEARCH_URL, data={"s": query, "type": 1, "offset": 0, "limit": 20},
                        headers=_HEADERS, timeout=8.0)
     resp.raise_for_status()
@@ -67,8 +67,47 @@ def search(client: httpx.Client, query: str) -> Song | None:
     if not songs:
         return None
     # sorted 是稳定排序：分数相同的保持网易云自己的先后
-    best = sorted(songs, key=lambda item: -_score(item, query))[0]
+    best = sorted(songs, key=lambda item: -_score(item, query, skip_vip))[0]
     return Song(str(best["id"]), str(best.get("name", "")), _artist_of(best))
+
+
+def search_page_uri(query: str) -> str:
+    """网易云网页版的搜索页：搜不到可播的歌时，让用户自己挑。"""
+    from urllib.parse import quote
+
+    return f"https://music.163.com/#/search/m/?s={quote(query)}&type=1"
+
+
+def ping(client: httpx.Client) -> tuple[bool, int, str]:
+    """搜索接口连得上吗：(通不通, 耗时毫秒, 说明)。"""
+    import time
+
+    started = time.monotonic()
+    try:
+        resp = client.post(SEARCH_URL, data={"s": "a", "type": 1, "offset": 0, "limit": 1},
+                           headers=_HEADERS, timeout=6.0)
+        resp.raise_for_status()
+        body = resp.json()
+    except httpx.HTTPError as exc:
+        return False, 0, f"连不上（{exc.__class__.__name__}）"
+    except ValueError:
+        return False, 0, "返回的不是 JSON（接口可能变了）"
+    ms = round((time.monotonic() - started) * 1000)
+    result = body.get("result") if isinstance(body, dict) else None
+    if isinstance(result, str):
+        return False, ms, "接口改成了加密返回，搜不了歌"
+    return True, ms, f"连得上，{ms} ms"
+
+
+def client_installed() -> bool:
+    """本机有没有网易云客户端：它会注册 orpheus:// 协议。只在 Windows 上查得到。"""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "orpheus"):
+            return True
+    except (ImportError, OSError):
+        return False
 
 
 def play_uri(song: Song) -> str:
