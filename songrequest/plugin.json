@@ -4,7 +4,7 @@
   "version": "0.4.0",
   "api": 1,
   "entry": "main.py",
-  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；支持排队、下一首、暂停/继续等语音控制；还能把正在放的歌名、歌手、歌词、队列放进气泡看板。选网易云时要先一键配置“播放同步”（装 BetterNCM 与 InfLink-rs，让网易云向 Windows 报告真实进度），配好后才出现点歌设置。",
+  "description": "说一句“点歌 xxx”就搜索并播放；支持排队、语音控制，歌名和歌词能放进气泡看板。",
   "settings": [
     {
       "key": "provider",
