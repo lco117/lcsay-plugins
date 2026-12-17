@@ -20,6 +20,7 @@ import time
 import httpx
 import sr_lyrics as lyrics
 import sr_netease as netease
+import sr_queue as squeue
 import sr_spotify as spotify
 import sr_websearch as websearch
 from sr_parse import DEFAULT_PREFIXES, parse_request
@@ -37,6 +38,12 @@ DEFAULTS = {
     "netease_open": "client",
     "spotify_client_id": "",
     "spotify_refresh_token": "",
+    "queue_mode": True,           # 网易云：已经有歌在放时，新点的排队，放完再放；关了就立刻换
+    "pause_words": ["暂停", "暂停播放", "先停一下"],
+    "resume_words": ["继续播放", "继续放", "恢复播放"],
+    "next_words": ["下一首", "下一曲", "切歌", "换一首"],
+    "prev_words": ["上一首", "上一曲"],
+    "clear_words": ["清空队列", "清空点歌"],
     "search_urls": {},            # 覆盖搜索页地址：{"qishui": "https://…{q}…"}
 }
 
@@ -54,6 +61,11 @@ class SongRequest:
         self._last = 0.0
         self._busy = threading.Lock()
         self._login_started = False
+        self.songs = squeue.SongQueue(api.data_dir / "queue.json")
+        self._stop = threading.Event()
+        self._watcher = threading.Thread(target=self._watch, name="songrequest-queue",
+                                         daemon=True)
+        self._watcher.start()
         self.lyrics = lyrics.Lyrics(self.http)
         self.spotify = spotify.Spotify(
             self.http, cfg.get("spotify_client_id", ""), cfg.get("spotify_refresh_token", ""),
@@ -75,6 +87,8 @@ class SongRequest:
                                                               ["mic", "speaker"])
         if channel not in heard:
             return
+        if self._control(text, cfg):
+            return
         query = parse_request(text, cfg["prefixes"])
         if not query:
             return
@@ -92,6 +106,64 @@ class SongRequest:
             self.handle(query)
         finally:
             self._busy.release()
+
+    # ---------- 语音控制：暂停 / 继续 / 下一首 / 上一首 / 清空队列 ----------
+    @staticmethod
+    def _said(text: str, words: list) -> bool:
+        t = (text or "").strip().strip(" \t，。,.！!？?、")
+        return bool(t) and t.lower() in {str(w).strip().lower() for w in words if str(w).strip()}
+
+    def _control(self, text: str, cfg: dict) -> bool:
+        """整句话就是控制词才算（避免聊天里随口说到“下一首”）。"""
+        for action, key in (("pause", "pause_words"), ("play", "resume_words"),
+                            ("next", "next_words"), ("previous", "prev_words"),
+                            ("clear", "clear_words")):
+            if not self._said(text, cfg[key]):
+                continue
+            if action == "clear":
+                count = self.songs.clear()
+                self._tip(f"已清空点歌队列（{count} 首）")
+            elif action == "next":
+                self.skip()
+            elif not self.api.media_control(action):
+                self.api.notify("没找到可控制的播放器（设置里的「音乐变量只认」选对了吗）")
+            else:
+                self._tip({"pause": "已暂停", "play": "继续播放", "previous": "上一首"}[action])
+            return True
+        return False
+
+    def skip(self) -> None:
+        """下一首：队里有就放队里的，没有就交给播放器自己切。"""
+        entry = self.songs.take_next()
+        if entry is not None:
+            self._play_entry(entry)
+        elif not self.api.media_control("next"):
+            self.api.notify("没找到可控制的播放器")
+        else:
+            self._tip("下一首")
+
+    def _play_entry(self, entry: dict) -> bool:
+        uri = entry.get("web_uri") if self.cfg()["netease_open"] == "web" else entry.get("uri")
+        if uri and self.api.open_uri(str(uri)):
+            self.songs.play(entry)
+            self._tip(f"播放：{entry.get('label', '')}")
+            return True
+        self.api.notify(f"打不开 {entry.get('label', '')}")
+        return False
+
+    def _watch(self) -> None:
+        """后台每 2 秒看一眼：我们放的这首放完了就接着放队里的下一首。"""
+        while not self._stop.wait(2.0):
+            try:
+                if not self.songs.queue or self.songs.current is None:
+                    continue
+                playing = self.api.now_playing()
+                if playing and self.songs.finished(playing):
+                    entry = self.songs.take_next()
+                    if entry is not None:
+                        self._play_entry(entry)
+            except Exception:  # noqa: BLE001
+                self.api.log.debug("队列检查出错", exc_info=True)
 
     def handle(self, query: str) -> None:
         provider = self.cfg()["provider"]
@@ -117,9 +189,19 @@ class SongRequest:
             else:
                 self.api.notify(f"网易云没搜到「{query}」")
             return
+        entry = {"label": song.label(), "title": song.title, "artist": song.artist,
+                 "uri": netease.play_uri(song), "web_uri": netease.web_uri(song)}
+        if cfg["queue_mode"] and self.api.now_playing():
+            place = self.songs.add(entry)
+            if place:
+                self.api.notify(f"已加入队列（第 {place} 首）：{song.label()}")
+            else:
+                self.api.notify("点歌队列满了")
+            return
         uri = (netease.web_uri(song) if self.cfg()["netease_open"] == "web"
                else netease.play_uri(song))
         if self.api.open_uri(uri):
+            self.songs.play(entry)
             self._tip(f"点歌：{song.label()}")
         elif uri.startswith("orpheus://") and self.api.open_uri(netease.web_uri(song)):
             self._tip(f"点歌：{song.label()}（没装网易云客户端，用浏览器打开）")
@@ -133,14 +215,28 @@ class SongRequest:
 
     # ---------- 看板变量：歌名、歌手、上一句 / 当前 / 下一句歌词 ----------
     BOARD_ITEMS = [("song", "歌名"), ("artist", "歌手"), ("lyric_prev", "上一句歌词"),
-                   ("lyric_now", "当前歌词"), ("lyric_next", "下一句歌词")]
+                   ("lyric_now", "当前歌词"), ("lyric_next", "下一句歌词"),
+                   ("next_song", "下一首歌名"), ("next_artist", "下一首歌手"),
+                   ("next_label", "下一首（歌名 - 歌手）"), ("queue_count", "队列里还有几首"),
+                   ("queue_list", "队列（前三首）"), ("last_request", "最近点的一首"),
+                   ("request_count", "点过几首")]
 
     def board(self, ctx: dict) -> dict:
         """看板每秒来问一次：只读缓存，歌词在后台取。没在放（ctx 里没有歌名）就都是空。"""
         song = str(ctx.get("song") or "")
         artist = str(ctx.get("artist") or "")
+        q = self.songs.queue
+        nxt = q[0] if q else {}
+        last = self.songs.history[-1] if self.songs.history else {}
         out = {"song": song, "artist": artist,
-               "lyric_prev": "", "lyric_now": "", "lyric_next": ""}
+               "lyric_prev": "", "lyric_now": "", "lyric_next": "",
+               "next_song": nxt.get("title", ""), "next_artist": nxt.get("artist", ""),
+               "next_label": nxt.get("label", ""),
+               "queue_count": str(len(q)) if q else "",
+               "queue_list": " · ".join(f"{i}.{x.get('label', '')}"
+                                        for i, x in enumerate(q[:3], 1)),
+               "last_request": last.get("label", ""),
+               "request_count": str(len(self.songs.history)) if self.songs.history else ""}
         seconds = ctx.get("seconds")
         if not song or seconds is None:
             return out
@@ -183,6 +279,10 @@ class SongRequest:
             else:
                 rows.append({"name": "网易云客户端", "state": "warn",
                              "text": "没检测到：点歌会改用浏览器打开"})
+        rows.append({"name": "点歌队列", "state": "ok",
+                     "text": f"排队 {len(self.songs.queue)} 首，点过 {len(self.songs.history)} 首"
+                             + ("：" + "、".join(x.get("label", "") for x in self.songs.queue[:3])
+                                if self.songs.queue else "")})
         heard = {"mic": "只听我自己", "speaker": "只听别人（扬声器通道）"}.get(
             str(cfg["listen"]), "我自己和别人都听")
         rows.append({"name": "监听范围", "state": "ok", "text": heard})
@@ -256,5 +356,6 @@ def register(api) -> None:
 def unregister() -> None:
     global _instance
     if _instance is not None:
+        _instance._stop.set()
         _instance.http.close()
     _instance = None

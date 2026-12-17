@@ -33,8 +33,11 @@ def test_parse(text, want):
 
 
 class FakeApi:
-    def __init__(self, cfg=None):
+    def __init__(self, cfg=None, tmp=None, playing=None):
         self._cfg = cfg or {}
+        self.data_dir = tmp or Path(__import__("tempfile").mkdtemp())
+        self.playing = playing or {}
+        self.controls = []
         self.notes, self.opened = [], []
         self.log = logging.getLogger("test.songrequest")
         self.saved = 0
@@ -50,6 +53,13 @@ class FakeApi:
 
     def open_uri(self, u):
         self.opened.append(u)
+        return True
+
+    def now_playing(self):
+        return dict(self.playing)
+
+    def media_control(self, action):
+        self.controls.append(action)
         return True
 
 
@@ -285,3 +295,42 @@ def test_web_search_providers(provider, host):
     api = FakeApi({"cooldown_s": 0, "provider": provider})
     sr.SongRequest(api, netease_client([])).on_text("点歌 晴天 周杰伦", "mic")
     assert host in api.opened[0] and "%E6%99%B4%E5%A4%A9" in api.opened[0]
+
+
+def _song(i, name):
+    return {"id": i, "name": name, "artists": [{"name": "某人"}]}
+
+
+def test_queue_when_playing_and_next_words(tmp_path):
+    api = FakeApi({"cooldown_s": 0}, tmp_path, playing={"song": "旧歌"})
+    s = sr.SongRequest(api, netease_client([_song(1, "晴天")]))
+    s.on_text("点歌 晴天", "mic")
+    assert not api.opened and "第 1 首" in api.notes[-1]
+    assert s.board({})["next_song"] == "晴天" and s.board({})["queue_count"] == "1"
+    s.on_text("下一首", "mic")                          # 队里有：放队里的
+    assert api.opened[-1].startswith("orpheus://") and not s.songs.queue
+    s.on_text("下一首", "mic")                          # 队里没有：交给播放器
+    assert api.controls == ["next"]
+    s.on_text("暂停", "mic")
+    assert api.controls[-1] == "pause"
+    s._stop.set()
+
+
+def test_control_words_need_whole_sentence(tmp_path):
+    api = FakeApi({"cooldown_s": 0}, tmp_path)
+    s = sr.SongRequest(api, netease_client([]))
+    s.on_text("我觉得下一首应该放别的", "mic")
+    assert api.controls == []
+    s._stop.set()
+
+
+def test_queue_persists_and_finishes(tmp_path):
+    import sr_queue
+    q = sr_queue.SongQueue(tmp_path / "q.json")
+    q.add({"label": "a - b", "title": "a", "artist": "b"})
+    assert sr_queue.SongQueue(tmp_path / "q.json").queue[0]["title"] == "a"
+    q.play({"label": "x - y", "title": "x", "artist": "y"})
+    assert not q.finished({"song": "z"})                   # 刚开始：标题可能还没跟上
+    q.started -= 20
+    assert q.finished({"song": "z"}) and not q.finished({"song": "x"})
+    assert q.finished({"song": "x", "song_seconds": 100, "song_total": "3:00", "song_left": "0:01"})

@@ -1,10 +1,10 @@
 {
   "id": "songrequest",
   "name": "点歌",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api": 1,
   "entry": "main.py",
-  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；还能把正在放的歌名、歌手和歌词放进气泡看板。",
+  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；支持排队、下一首、暂停/继续等语音控制；还能把正在放的歌名、歌手、歌词、队列放进气泡看板。",
   "settings": [
     {
       "key": "provider",
@@ -73,6 +73,12 @@
       "default": true
     },
     {
+      "key": "queue_mode",
+      "label": "网易云：已有歌在放时新点的排队（放完再放）",
+      "type": "bool",
+      "default": true
+    },
+    {
       "key": "prefixes",
       "label": "触发词（逗号分隔）",
       "type": "list",
@@ -84,6 +90,55 @@
         "来首",
         "play",
         "请播放"
+      ]
+    },
+    {
+      "key": "pause_words",
+      "label": "暂停的说法（逗号分隔，整句话是它才算）",
+      "type": "list",
+      "default": [
+        "暂停",
+        "暂停播放",
+        "先停一下"
+      ]
+    },
+    {
+      "key": "resume_words",
+      "label": "继续播放的说法",
+      "type": "list",
+      "default": [
+        "继续播放",
+        "继续放",
+        "恢复播放"
+      ]
+    },
+    {
+      "key": "next_words",
+      "label": "下一首的说法",
+      "type": "list",
+      "default": [
+        "下一首",
+        "下一曲",
+        "切歌",
+        "换一首"
+      ]
+    },
+    {
+      "key": "prev_words",
+      "label": "上一首的说法",
+      "type": "list",
+      "default": [
+        "上一首",
+        "上一曲"
+      ]
+    },
+    {
+      "key": "clear_words",
+      "label": "清空队列的说法",
+      "type": "list",
+      "default": [
+        "清空队列",
+        "清空点歌"
       ]
     },
     {
