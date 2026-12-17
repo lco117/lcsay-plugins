@@ -373,3 +373,15 @@ def test_queue_rows_and_remove(tmp_path):
     s.queue_remove(rows[0]["id"])
     assert s.queue_rows() == []
     s._stop.set()
+
+
+def test_paused_song_neither_ends_nor_blocks_new_request(tmp_path):
+    import time
+
+    import sr_queue
+    q = sr_queue.SongQueue(tmp_path / "q.json")
+    q.play({"label": "甲", "title": "甲", "artist": "", "uri": "x"})
+    q.started = time.monotonic() - 60
+    near_end = {"song": "甲", "song_seconds": 99.0, "song_total": "1:40", "song_left": "0:01"}
+    assert q.finished(near_end) is True
+    assert q.finished({**near_end, "song_state": "已暂停"}) is False

@@ -89,6 +89,8 @@ class SongQueue:
         刚开始放的一小段不算（播放器标题还没跟上）。"""
         if self.current is None or time.monotonic() - self.started < grace_s:
             return False
+        if playing.get("song_state") == "已暂停":
+            return False                                # 暂停着不算放完，也不自动接下一首
         left = playing.get("song_seconds") is not None and playing.get("song_total")
         if left and _seconds(str(playing.get("song_left") or "")) <= 1.5:
             return True

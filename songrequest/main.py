@@ -221,7 +221,8 @@ class SongRequest:
             return
         entry = {"label": song.label(), "title": song.title, "artist": song.artist,
                  "uri": netease.play_uri(song), "web_uri": netease.web_uri(song)}
-        if cfg["queue_mode"] and self.api.now_playing():
+        playing = self.api.now_playing()
+        if cfg["queue_mode"] and playing and playing.get("song_state") != "已暂停":
             place = self.songs.add(entry)
             if place:
                 self.api.notify(f"已加入队列（第 {place} 首）：{song.label()}")
