@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 
 HISTORY_MAX = 200
@@ -42,6 +43,7 @@ class SongQueue:
         """排到队尾，返回它排第几（从 1 数）；队满返回 0。"""
         if len(self.queue) >= QUEUE_MAX:
             return 0
+        entry.setdefault("id", uuid.uuid4().hex[:8])
         self.queue.append(entry)
         self.save()
         return len(self.queue)
@@ -60,6 +62,15 @@ class SongQueue:
         entry = self.queue.pop(index - 1)
         self.save()
         return entry
+
+    def remove_id(self, row_id: str) -> bool:
+        """按 id 删（插件页上点删除）；没有 id 的老数据用它的序号（从 0 数）。"""
+        for index, entry in enumerate(self.queue):
+            if str(entry.get("id") or index) == row_id:
+                del self.queue[index]
+                self.save()
+                return True
+        return False
 
     def clear(self) -> int:
         count = len(self.queue)

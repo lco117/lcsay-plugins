@@ -278,6 +278,14 @@ class SongRequest:
                 lines, float(seconds) + shift)
         return out
 
+    # ---------- 插件页上的队列列表（点一下删除） ----------
+    def queue_rows(self) -> list[dict]:
+        return [{"id": str(x.get("id") or i), "text": str(x.get("label", ""))}
+                for i, x in enumerate(self.songs.queue)]
+
+    def queue_remove(self, row_id: str) -> None:
+        self.songs.remove_id(row_id)
+
     # ---------- 插件页上的「连接 / 检测」 ----------
     def status(self) -> list[dict]:
         cfg = self.cfg()
@@ -378,6 +386,8 @@ def register(api) -> None:
     _instance = SongRequest(api)
     api.on_text(_instance.on_text)
     api.on_status(_instance.status)
+    if hasattr(api, "on_list"):                     # 老版本的软件没有这个接口，只是少一个删除列表
+        api.on_list("点歌队列", _instance.queue_rows, _instance.queue_remove)
     api.board_variables("点歌", SongRequest.BOARD_ITEMS, _instance.board)
 
 

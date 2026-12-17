@@ -350,3 +350,14 @@ def test_mic_beats_speaker(tmp_path):
     time.sleep(0.6)
     assert len(api.opened) == 1
     s._stop.set()
+
+
+def test_queue_rows_and_remove(tmp_path):
+    api = FakeApi({"cooldown_s": 0, "mic_priority_s": "0"}, tmp_path, playing={"song": "旧歌"})
+    s = sr.SongRequest(api, netease_client([_song(1, "晴天")]))
+    s.on_text("点歌 晴天", "mic")
+    rows = s.queue_rows()
+    assert len(rows) == 1 and "晴天" in rows[0]["text"]
+    s.queue_remove(rows[0]["id"])
+    assert s.queue_rows() == []
+    s._stop.set()
