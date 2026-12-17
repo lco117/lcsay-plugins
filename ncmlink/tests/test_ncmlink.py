@@ -2,7 +2,6 @@ import hashlib
 import sys
 from pathlib import Path
 
-import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,10 +9,10 @@ import main as nl  # noqa: E402
 
 
 def test_pins_are_sha256_hex():
-    for pin in (nl.BETTERNCM_SHA, nl.INFLINK_SHA):
-        assert len(pin) == 64 and int(pin, 16) >= 0
-    assert nl.BETTERNCM_URL.startswith("https://github.com/")
-    assert nl.INFLINK_URL.startswith("https://github.com/")
+    for item in (nl.BETTERNCM, nl.INFLINK):
+        assert len(item["sha"]) == 64 and int(item["sha"], 16) >= 0
+        assert item["url"].startswith("https://github.com/") and item["size"] > 0
+    assert "inflink-rs" in nl.INFLINK["note"] and "GPL-3.0" in nl.INFLINK["note"]
 
 
 @pytest.mark.parametrize("v,want", [("3.1.41.205564", True), ("3.1.20.1", True),
@@ -22,26 +21,40 @@ def test_tested_version(v, want):
     assert nl.tested_version(v) is want
 
 
-def _client(body: bytes) -> httpx.Client:
-    return httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body)))
+class FakeApi:
+    def __init__(self, tmp_path, fail=False):
+        self.data_dir = tmp_path
+        self.said: list[str] = []
+        self.got: list[dict] = []
+        self.fail = fail
+
+    def report(self, text):
+        self.said.append(text)
+
+    def download(self, url, dest, *, size, sha256, progress=None, cancel=None):
+        if self.fail:
+            raise OSError("线路都不通")
+        self.got.append({"url": url, "size": size, "sha": sha256})
+        progress(size // 2, size)
+        return dest
 
 
-def test_download_checks_hash(tmp_path):
-    body = b"hello"
-    good = hashlib.sha256(body).hexdigest()
-    nl.download("https://x/y", good, tmp_path / "a", _client(body))
-    assert (tmp_path / "a").read_bytes() == body
-    with pytest.raises(ValueError):
-        nl.download("https://x/y", "0" * 64, tmp_path / "b", _client(body))
-    assert not (tmp_path / "b").exists()
-    with pytest.raises(ValueError):
-        nl.download("http://x/y", good, tmp_path / "c", _client(body))
+def test_fetch_uses_host_download_and_shows_source(tmp_path):
+    api = FakeApi(tmp_path)
+    nl.fetch(api, nl.INFLINK, tmp_path / "x")
+    assert api.got == [{"url": nl.INFLINK["url"], "size": nl.INFLINK["size"],
+                        "sha": nl.INFLINK["sha"]}]
+    assert any("50%" in s for s in api.said)
+    assert all("github.com/apoint123/inflink-rs" in s for s in api.said)
 
 
-def test_download_size_limit(tmp_path, monkeypatch):
-    monkeypatch.setattr(nl, "MAX_BYTES", 4)
-    with pytest.raises(ValueError):
-        nl.download("https://x/y", "0" * 64, tmp_path / "a", _client(b"123456789"))
+def test_download_failure_is_reported_and_nothing_elevated(tmp_path, monkeypatch):
+    api = FakeApi(tmp_path, fail=True)
+    link = nl.NcmLink(api)
+    monkeypatch.setattr(nl, "find_dir", lambda: tmp_path)
+    monkeypatch.setattr(nl, "running_exe", lambda: None)
+    monkeypatch.setattr(nl, "elevated", lambda *a: pytest.fail("不该弹管理员授权"))
+    assert "下载失败" in link.run("install", "manual")
 
 
 def test_dll_state(tmp_path):

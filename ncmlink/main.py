@@ -15,16 +15,22 @@ import sys
 import threading
 from pathlib import Path
 
-import httpx
-
-BETTERNCM_URL = "https://github.com/std-microblock/BetterNCM/releases/download/1.3.4/BetterNCMII.dll"
 BETTERNCM_SHA = "a7c77af418d7940e63faa58ea036fba1f4baad497947109ea52ed78c8e86608f"
-INFLINK_URL = "https://github.com/apoint123/inflink-rs/releases/download/v3.4.0/InfLink-rs.plugin"
-INFLINK_SHA = "7d0b7b863b072a99b88eb614c788099315e690920889aaca22685d3663661468"
+# 下载项：地址、固定的大小与 sha256，以及下载时给用户看的来源说明（含源码仓库）。
+BETTERNCM = {
+    "name": "BetterNCM 1.3.4", "file": "BetterNCMII.dll", "sha": BETTERNCM_SHA, "size": 1204224,
+    "url": "https://github.com/std-microblock/BetterNCM/releases/download/1.3.4/BetterNCMII.dll",
+    "note": "来源：github.com/std-microblock/BetterNCM（BetterNCM 项目）",
+}
+INFLINK = {
+    "name": "InfLink-rs 3.4.0", "file": "InfLink-rs.plugin", "size": 1637976,
+    "sha": "7d0b7b863b072a99b88eb614c788099315e690920889aaca22685d3663661468",
+    "url": "https://github.com/apoint123/inflink-rs/releases/download/v3.4.0/InfLink-rs.plugin",
+    "note": "来源：github.com/apoint123/inflink-rs（GPL-3.0，源码在这个仓库）",
+}
 TESTED = "3.1.20 ~ 3.1.41"                        # InfLink-rs 官方测过的网易云版本
 DEFAULT_DIR = Path(r"C:\Program Files\NetEase\CloudMusic")
 PLUGIN_DIR = Path(r"C:\betterncm\plugins")
-MAX_BYTES = 8 * 1024 * 1024
 NO_WINDOW = 0x08000000
 
 # 以管理员运行的脚本：只做复制 / 删除，且只动这三个固定位置；别人放的 msimg32.dll 不覆盖也不删。
@@ -118,26 +124,14 @@ def has_media_session() -> bool:
         return False
 
 
-def download(url: str, want_sha: str, dest: Path, client: httpx.Client | None = None) -> None:
-    """只收 https，限大小，校验固定的 sha256；不对就删掉并报错。"""
-    if not url.startswith("https://"):
-        raise ValueError("只能从 https 下载")
-    own = client is None
-    client = client or httpx.Client(follow_redirects=True, timeout=60)
-    try:
-        data = bytearray()
-        with client.stream("GET", url) as resp:
-            resp.raise_for_status()
-            for chunk in resp.iter_bytes():
-                data += chunk
-                if len(data) > MAX_BYTES:
-                    raise ValueError("文件比预期大，已放弃")
-    finally:
-        if own:
-            client.close()
-    if hashlib.sha256(data).hexdigest() != want_sha:
-        raise ValueError("下载的文件校验不通过（和官方发布的不一致），已放弃")
-    dest.write_bytes(bytes(data))
+def fetch(api, item: dict, dest: Path) -> None:
+    """用主程序的下载接口（加速线路优先、官方直连垫底；大小和 sha256 对不上不落盘）。"""
+    def progress(done: int, total: int) -> None:
+        pct = int(done * 100 / total) if total else 0
+        api.report(f"正在下载 {item['name']} {pct}%\n{item['note']}")
+
+    api.report(f"正在下载 {item['name']}…\n{item['note']}")
+    api.download(item["url"], dest, size=item["size"], sha256=item["sha"], progress=progress)
 
 
 def elevated(action: str, folder: Path, src: Path, work: Path) -> str:
@@ -245,9 +239,9 @@ class NcmLink:
         src.mkdir(parents=True, exist_ok=True)
         try:
             if action == "install":
-                download(BETTERNCM_URL, BETTERNCM_SHA, src / "BetterNCMII.dll")
-                download(INFLINK_URL, INFLINK_SHA, src / "InfLink-rs.plugin")
-        except (httpx.HTTPError, ValueError, OSError) as exc:
+                for item in (BETTERNCM, INFLINK):
+                    fetch(self.api, item, src / item["file"])
+        except Exception as exc:  # noqa: BLE001 — 下载、校验、取消都是同一种处理：报给用户
             self._reopen(folder, closed_by_us)
             return f"下载失败：{exc}"
         problem = elevated(action, folder, src, Path(self.api.data_dir))
