@@ -34,6 +34,7 @@ DEFAULTS = {
     "fallback_page": True,        # 网易云没搜到可播的：打开网页搜索页让你自己挑
     "lyric_offset_s": "0",        # 歌词提前（正）或延后（负）几秒：播放进度是估的，可以在这里校
     "cooldown_s": 15,
+    "mic_priority_s": "2",        # 嘈杂时扬声器里别人的声音可能也像点歌：麦克风的优先，扬声器的等这么久（0=不等）
     "spotify_queue": False,
     "netease_open": "client",
     "spotify_client_id": "",
@@ -61,6 +62,9 @@ class SongRequest:
         self._last = 0.0
         self._busy = threading.Lock()
         self._login_started = False
+        self._mic_at = 0.0
+        self._pending: list = []
+        self._pending_lock = threading.Lock()
         self.songs = squeue.SongQueue(api.data_dir / "queue.json")
         self._stop = threading.Event()
         self._watcher = threading.Thread(target=self._watch, name="songrequest-queue",
@@ -92,6 +96,30 @@ class SongRequest:
         query = parse_request(text, cfg["prefixes"])
         if not query:
             return
+        try:
+            hold = float(str(cfg["mic_priority_s"]).replace(",", ".") or 0)
+        except ValueError:
+            hold = 0.0
+        now = time.time()
+        if channel == "mic":
+            self._mic_at = now                       # 自己说的：马上办，并撤掉还在等的扬声器那句
+            with self._pending_lock:
+                for timer in self._pending:
+                    timer.cancel()
+                self._pending = []
+        elif hold > 0 and "mic" in heard:
+            if now - self._mic_at < hold:
+                self.api.log.info("扬声器里听到点歌「%s」，但你刚用麦克风点过，让麦克风的优先", query)
+                return
+            timer = threading.Timer(hold, self._accept, args=(query, channel, cfg))
+            timer.daemon = True
+            with self._pending_lock:
+                self._pending.append(timer)
+            timer.start()
+            return
+        self._accept(query, channel, cfg)
+
+    def _accept(self, query: str, channel: str, cfg: dict) -> None:
         now = time.time()
         if now - self._last < float(cfg["cooldown_s"]):
             self.api.log.info("听到点歌「%s」，但还在冷却（%s 秒内只点一次），忽略", query,

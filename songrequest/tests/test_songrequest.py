@@ -71,7 +71,7 @@ def netease_client(songs):
 
 
 def test_netease_play():
-    api = FakeApi({"cooldown_s": 0})
+    api = FakeApi({"cooldown_s": 0, "mic_priority_s": "0"})
     c = netease_client([{"id": 186016, "name": "晴天", "artists": [{"name": "周杰伦"}]}])
     s = sr.SongRequest(api, c)
     s.on_text("点歌 晴天", "speaker")
@@ -334,3 +334,19 @@ def test_queue_persists_and_finishes(tmp_path):
     q.started -= 20
     assert q.finished({"song": "z"}) and not q.finished({"song": "x"})
     assert q.finished({"song": "x", "song_seconds": 100, "song_total": "3:00", "song_left": "0:01"})
+
+
+def test_repeated_prefix_dedup():
+    assert parse_request("点歌，点首歌 晴天") == "晴天"
+    assert parse_request("点歌 点歌") == "点歌"          # 只剩触发词本身就保留，不当成空
+
+
+def test_mic_beats_speaker(tmp_path):
+    import time
+    api = FakeApi({"cooldown_s": 0, "mic_priority_s": "0.3"}, tmp_path)
+    s = sr.SongRequest(api, netease_client([_song(1, "晴天")]))
+    s.on_text("点歌 晴天", "speaker")
+    s.on_text("点歌 晴天", "mic")                       # 麦克风的马上办，扬声器那句被撤掉
+    time.sleep(0.6)
+    assert len(api.opened) == 1
+    s._stop.set()

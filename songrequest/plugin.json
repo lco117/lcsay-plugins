@@ -154,6 +154,12 @@
       "default": "15"
     },
     {
+      "key": "mic_priority_s",
+      "label": "麦克风优先：扬声器里的点歌多等几秒（0=不等）",
+      "type": "text",
+      "default": "2"
+    },
+    {
       "key": "netease_open",
       "label": "网易云用什么打开",
       "type": "choice",
