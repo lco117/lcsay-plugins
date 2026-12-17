@@ -26,13 +26,10 @@
         [
           "qishui",
           "汽水音乐（打开搜索页）"
-        ],
-        [
-          "sogou",
-          "搜狗（打开搜索页）"
         ]
       ],
-      "default": "netease"
+      "default": "netease",
+      "ui": "header"
     },
     {
       "key": "listen",

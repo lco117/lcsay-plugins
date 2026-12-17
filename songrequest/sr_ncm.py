@@ -72,11 +72,25 @@ def running_exe() -> Path | None:
     return Path(text) if text else None
 
 
+_known: dict = {}                                  # 上次查到的网易云目录
+_state_cache: dict = {}                            # msimg32.dll 的哈希，按文件时间缓存
+
+
 def find_dir() -> Path | None:
+    """网易云装在哪。会起子进程（约 1 秒），只能在后台线程里用。"""
     exe = running_exe()
     if exe and exe.is_file():
+        _known["dir"] = exe.parent
         return exe.parent
-    return DEFAULT_DIR if (DEFAULT_DIR / "cloudmusic.exe").is_file() else None
+    return quick_dir()
+
+
+def quick_dir() -> Path | None:
+    """不起子进程的版本，界面线程里用：默认目录，或后台线程上次查到的目录。"""
+    if (DEFAULT_DIR / "cloudmusic.exe").is_file():
+        return DEFAULT_DIR
+    known = _known.get("dir")
+    return known if known and (known / "cloudmusic.exe").is_file() else None
 
 
 def version_of(folder: Path) -> str:
@@ -101,11 +115,19 @@ def sha256(path: Path) -> str:
 
 
 def dll_state(folder: Path | None) -> str:
-    """none 没有 / ours 是本插件装的那个 / other 别人放的（不碰）。"""
+    """none 没有 / ours 是本插件装的那个 / other 别人放的（不碰）。哈希按文件时间缓存。"""
     dll = folder / "msimg32.dll" if folder else None
     if dll is None or not dll.is_file():
         return "none"
-    return "ours" if sha256(dll) == BETTERNCM_SHA else "other"
+    try:
+        stat = dll.stat()
+    except OSError:
+        return "none"
+    key = (str(dll), stat.st_mtime_ns, stat.st_size)
+    if _state_cache.get("dll_key") != key:
+        _state_cache["dll_key"] = key
+        _state_cache["dll_ours"] = sha256(dll) == BETTERNCM_SHA
+    return "ours" if _state_cache["dll_ours"] else "other"
 
 
 def plugin_present() -> bool:
@@ -155,23 +177,12 @@ def elevated(action: str, folder: Path, src: Path, work: Path) -> str:
     return "" if text == "OK" else text.removeprefix("FAIL ").strip() or "未知错误"
 
 
-_state_cache: dict = {}
-
-
 def configured() -> bool:
     """BetterNCM（本插件装的那个）和 InfLink-rs 都在。只看文件，不起子进程，界面线程里可以调。"""
     if not plugin_present():
         return False
-    dll = DEFAULT_DIR / "msimg32.dll"
-    try:
-        stat = dll.stat()
-    except OSError:
-        return False
-    key = (str(dll), stat.st_mtime_ns, stat.st_size)
-    if _state_cache.get("key") != key:
-        _state_cache["key"] = key
-        _state_cache["ours"] = sha256(dll) == BETTERNCM_SHA
-    return bool(_state_cache["ours"])
+    folder = quick_dir()
+    return dll_state(folder) == "ours" if folder else False
 
 
 class NcmLink:
@@ -215,7 +226,7 @@ class NcmLink:
     def actions(self) -> list[dict]:
         if not self.active():
             return []
-        folder = find_dir()
+        folder = quick_dir()                          # 界面线程调用：别起子进程
         if folder is None:
             return []
         done = dll_state(folder) == "ours" and plugin_present()
