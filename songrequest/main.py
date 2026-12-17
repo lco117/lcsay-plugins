@@ -19,6 +19,7 @@ import time
 
 import httpx
 import sr_lyrics as lyrics
+import sr_ncm as ncm
 import sr_netease as netease
 import sr_queue as squeue
 import sr_spotify as spotify
@@ -71,6 +72,7 @@ class SongRequest:
                                          daemon=True)
         self._watcher.start()
         self.lyrics = lyrics.Lyrics(self.http)
+        self.ncm = ncm.NcmLink(api, self.cfg)
         self.spotify = spotify.Spotify(
             self.http, cfg.get("spotify_client_id", ""), cfg.get("spotify_refresh_token", ""),
             on_refresh_token=self._save_refresh)
@@ -288,40 +290,25 @@ class SongRequest:
 
     # ---------- 插件页上的「连接 / 检测」 ----------
     def status(self) -> list[dict]:
+        """状态条要放进一行：每项名字和说明都很短。"""
         cfg = self.cfg()
         provider = cfg["provider"]
         rows: list[dict] = []
         if provider == "spotify":
             if not cfg["spotify_client_id"]:
-                rows.append({"name": "Spotify", "state": "bad",
-                             "text": "还没填 Client ID（下面的配置里填）"})
+                rows.append({"name": "Spotify", "state": "bad", "text": "没填 Client ID"})
             elif self.spotify.signed_in:
                 rows.append({"name": "Spotify", "state": "ok", "text": "已登录"})
             else:
-                rows.append({"name": "Spotify", "state": "warn",
-                             "text": "已填 Client ID，第一次点歌时会打开浏览器授权"})
+                rows.append({"name": "Spotify", "state": "warn", "text": "未授权"})
         elif provider in websearch.PROVIDERS:
             rows.append({"name": websearch.PROVIDERS[provider][0], "state": "ok",
-                         "text": "只会打开搜索页，不需要连接"})
+                         "text": "打开搜索页"})
         else:
             ok, _ms, text = netease.ping(self.http)
-            rows.append({"name": "网易云搜索", "state": "ok" if ok else "bad", "text": text})
-            if netease.client_installed():
-                rows.append({"name": "网易云客户端", "state": "ok",
-                             "text": "已检测到，点歌会直接在客户端里播放"})
-            elif cfg["netease_open"] == "web":
-                rows.append({"name": "网易云客户端", "state": "ok",
-                             "text": "没检测到，但你选了用浏览器打开"})
-            else:
-                rows.append({"name": "网易云客户端", "state": "warn",
-                             "text": "没检测到：点歌会改用浏览器打开"})
-        rows.append({"name": "点歌队列", "state": "ok",
-                     "text": f"排队 {len(self.songs.queue)} 首，点过 {len(self.songs.history)} 首"
-                             + ("：" + "、".join(x.get("label", "") for x in self.songs.queue[:3])
-                                if self.songs.queue else "")})
-        heard = {"mic": "只听我自己", "speaker": "只听别人（扬声器通道）"}.get(
-            str(cfg["listen"]), "我自己和别人都听")
-        rows.append({"name": "监听范围", "state": "ok", "text": heard})
+            rows.append({"name": "网易云搜索", "state": "ok" if ok else "bad",
+                         "text": f"{_ms} ms" if ok else text})
+            rows.extend(self.ncm.status_rows())
         return rows
 
     def _web(self, provider: str, query: str) -> None:
@@ -386,6 +373,10 @@ def register(api) -> None:
     _instance = SongRequest(api)
     api.on_text(_instance.on_text)
     api.on_status(_instance.status)
+    if hasattr(api, "on_actions"):                  # 老版本的软件没有，就没有一键配置按钮
+        api.on_actions("网易云播放同步", _instance.ncm.actions, _instance.ncm.run)
+    if hasattr(api, "on_flags"):
+        api.on_flags(lambda: {"ready": _instance.ncm.ready() if _instance else True})
     if hasattr(api, "on_list"):                     # 老版本的软件没有这个接口，只是少一个删除列表
         api.on_list("点歌队列", _instance.queue_rows, _instance.queue_remove)
     api.board_variables("点歌", SongRequest.BOARD_ITEMS, _instance.board)

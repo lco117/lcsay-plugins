@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import main as nl  # noqa: E402
+import sr_ncm as nl  # noqa: E402
 
 
 def test_pins_are_sha256_hex():
@@ -50,7 +50,7 @@ def test_fetch_uses_host_download_and_shows_source(tmp_path):
 
 def test_download_failure_is_reported_and_nothing_elevated(tmp_path, monkeypatch):
     api = FakeApi(tmp_path, fail=True)
-    link = nl.NcmLink(api)
+    link = nl.NcmLink(api, lambda: {})
     monkeypatch.setattr(nl, "find_dir", lambda: tmp_path)
     monkeypatch.setattr(nl, "running_exe", lambda: None)
     monkeypatch.setattr(nl, "elevated", lambda *a: pytest.fail("不该弹管理员授权"))
@@ -73,7 +73,7 @@ def test_apply_script_only_touches_fixed_places():
 def test_manual_choice_refuses_while_running(tmp_path, monkeypatch):
     class Api:
         data_dir = tmp_path
-    link = nl.NcmLink(Api())
+    link = nl.NcmLink(Api(), lambda: {})
     monkeypatch.setattr(nl, "find_dir", lambda: tmp_path)
     monkeypatch.setattr(nl, "running_exe", lambda: tmp_path / "cloudmusic.exe")
     assert "还开着" in link.run("install", "manual")

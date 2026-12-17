@@ -1,10 +1,10 @@
 {
   "id": "songrequest",
   "name": "点歌",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "api": 1,
   "entry": "main.py",
-  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；支持排队、下一首、暂停/继续等语音控制；还能把正在放的歌名、歌手、歌词、队列放进气泡看板。",
+  "description": "别人（或你自己）说一句“点歌 xxx”，就在网易云音乐或 Spotify 里搜索并播放；支持排队、下一首、暂停/继续等语音控制；还能把正在放的歌名、歌手、歌词、队列放进气泡看板。选网易云时要先一键配置“播放同步”（装 BetterNCM 与 InfLink-rs，让网易云向 Windows 报告真实进度），配好后才出现点歌设置。",
   "settings": [
     {
       "key": "provider",
@@ -52,31 +52,49 @@
           "只听别人（扬声器通道）"
         ]
       ],
-      "default": "both"
+      "default": "both",
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "skip_vip",
       "label": "网易云：避开会员专享的版本",
       "type": "bool",
-      "default": true
+      "default": true,
+      "show_if": {
+        "provider": "netease",
+        "@ready": true
+      }
     },
     {
       "key": "fallback_page",
       "label": "网易云没搜到时，打开搜索页让我自己挑",
       "type": "bool",
-      "default": true
+      "default": true,
+      "show_if": {
+        "provider": "netease",
+        "@ready": true
+      }
     },
     {
       "key": "show_tips",
       "label": "点歌成功时在软件里提示",
       "type": "bool",
-      "default": true
+      "default": true,
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "queue_mode",
       "label": "网易云：已有歌在放时新点的排队（放完再放）",
       "type": "bool",
-      "default": true
+      "default": true,
+      "show_if": {
+        "provider": "netease",
+        "@ready": true
+      }
     },
     {
       "key": "prefixes",
@@ -90,7 +108,10 @@
         "来首",
         "play",
         "请播放"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "pause_words",
@@ -100,7 +121,10 @@
         "暂停",
         "暂停播放",
         "先停一下"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "resume_words",
@@ -110,7 +134,10 @@
         "继续播放",
         "继续放",
         "恢复播放"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "next_words",
@@ -121,7 +148,10 @@
         "下一曲",
         "切歌",
         "换一首"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "prev_words",
@@ -130,7 +160,10 @@
       "default": [
         "上一首",
         "上一曲"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "clear_words",
@@ -139,25 +172,37 @@
       "default": [
         "清空队列",
         "清空点歌"
-      ]
+      ],
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "lyric_offset_s",
       "label": "歌词时间偏移（秒，正数提前、负数延后）",
       "type": "text",
-      "default": "0"
+      "default": "0",
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "cooldown_s",
       "label": "两次点歌至少间隔（秒）",
       "type": "text",
-      "default": "15"
+      "default": "15",
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "mic_priority_s",
       "label": "麦克风优先：扬声器里的点歌多等几秒（0=不等）",
       "type": "text",
-      "default": "2"
+      "default": "2",
+      "show_if": {
+        "@ready": true
+      }
     },
     {
       "key": "netease_open",
@@ -173,19 +218,29 @@
           "浏览器"
         ]
       ],
-      "default": "client"
+      "default": "client",
+      "show_if": {
+        "provider": "netease",
+        "@ready": true
+      }
     },
     {
       "key": "spotify_client_id",
       "label": "Spotify Client ID",
       "type": "text",
-      "default": ""
+      "default": "",
+      "show_if": {
+        "provider": "spotify"
+      }
     },
     {
       "key": "spotify_queue",
       "label": "Spotify 加入队列而不是立刻播",
       "type": "bool",
-      "default": false
+      "default": false,
+      "show_if": {
+        "provider": "spotify"
+      }
     }
   ]
 }

@@ -1,9 +1,0 @@
-{
-  "id": "ncmlink",
-  "name": "网易云播放同步",
-  "version": "0.1.1",
-  "api": 1,
-  "entry": "main.py",
-  "description": "让网易云音乐向 Windows 报告真实的播放进度和播放状态，气泡看板的歌名、进度条就和网易云同步（拖动进度、暂停都跟得上）。一键安装第三方插件 BetterNCM 与 InfLink-rs，也能一键卸载。",
-  "settings": []
-}

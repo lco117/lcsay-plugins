@@ -1,8 +1,8 @@
 """网易云播放同步：给网易云装上 BetterNCM + InfLink-rs，让它向 Windows 系统媒体控件报真实进度。
 
 网易云桌面版自己不向系统报告播放状态与进度。社区的 InfLink-rs（GPL-3.0，BetterNCM 插件）
-能补上这一块。本插件只负责「按官方发布页下载 → 校验固定的 sha256 → 复制到网易云目录」，
-LCSAY 本体不带这些文件，也不依赖它们；不想用就不点按钮，或点「卸载」还原。
+能补上这一块。这里只负责「下载（加速线路优先）→ 校验固定的 sha256 → 复制到网易云目录」，
+LCSAY 本体不带这些文件；不想用就不点按钮，或点「卸载」还原。点歌选网易云时必须先配置好这一步。
 
 装的内容只有两处：网易云目录下的 msimg32.dll（BetterNCM，网易云启动时加载它）和
 C:\\betterncm\\plugins\\InfLink-rs.plugin。写网易云目录要管理员权限，点按钮时会弹一次 UAC。
@@ -155,37 +155,66 @@ def elevated(action: str, folder: Path, src: Path, work: Path) -> str:
     return "" if text == "OK" else text.removeprefix("FAIL ").strip() or "未知错误"
 
 
+_state_cache: dict = {}
+
+
+def configured() -> bool:
+    """BetterNCM（本插件装的那个）和 InfLink-rs 都在。只看文件，不起子进程，界面线程里可以调。"""
+    if not plugin_present():
+        return False
+    dll = DEFAULT_DIR / "msimg32.dll"
+    try:
+        stat = dll.stat()
+    except OSError:
+        return False
+    key = (str(dll), stat.st_mtime_ns, stat.st_size)
+    if _state_cache.get("key") != key:
+        _state_cache["key"] = key
+        _state_cache["ours"] = sha256(dll) == BETTERNCM_SHA
+    return bool(_state_cache["ours"])
+
+
 class NcmLink:
-    def __init__(self, api) -> None:
+    def __init__(self, api, cfg) -> None:
         self.api = api
+        self.cfg = cfg                                # 插件当前的配置（字典）
         self._lock = threading.Lock()
 
-    # ---- 检测 ----
-    def status(self) -> list[dict]:
+    def active(self) -> bool:
+        return str(self.cfg().get("provider") or "netease") == "netease"
+
+    def ready(self) -> bool:
+        """选网易云时：配置好了才算；选别的平台不需要这一步。"""
+        return not self.active() or configured()
+
+    # ---- 检测（给状态条用的短句，整条状态要放进一行）----
+    def status_rows(self) -> list[dict]:
         if sys.platform != "win32":
             return [{"name": "系统", "state": "bad", "text": "只支持 Windows"}]
         folder = find_dir()
         if folder is None:
-            return [{"name": "网易云", "state": "bad", "text": "没找到网易云音乐客户端"}]
+            return [{"name": "客户端", "state": "bad", "text": "没找到"}]
         version = version_of(folder)
-        rows = [{"name": "网易云", "state": "ok" if tested_version(version) else "warn",
-                 "text": f"{version or '版本未知'}" + ("" if tested_version(version)
-                                                 else f"（官方只测过 {TESTED}，更新的版本不保证）")}]
-        dll = dll_state(folder)
-        rows.append({"name": "BetterNCM", "state": {"ours": "ok", "none": "warn", "other": "bad"}[dll],
-                     "text": {"ours": "已安装", "none": "未安装",
-                              "other": "目录里已有别的 msimg32.dll，本插件不会覆盖"}[dll]})
-        have = plugin_present()
-        rows.append({"name": "InfLink-rs", "state": "ok" if have else "warn",
-                     "text": "已安装" if have else "未安装"})
+        fine = tested_version(version)
+        short = ".".join(version.split(".")[:3]) or "?"
+        rows = [{"name": "客户端", "state": "ok" if fine else "warn",
+                 "text": short + ("" if fine else "（未测）")}]
+        dll, have = dll_state(folder), plugin_present()
+        if dll == "other":
+            rows.append({"name": "播放同步", "state": "bad", "text": "有别的 msimg32.dll"})
+        else:
+            done = dll == "ours" and have
+            rows.append({"name": "播放同步", "state": "ok" if done else "bad",
+                         "text": "已配置" if done else "未配置"})
         live = has_media_session()
         rows.append({"name": "媒体会话", "state": "ok" if live else "warn",
-                     "text": "网易云正在向系统报告播放信息" if live
-                     else "系统里还没有网易云的会话（安装后重启网易云，放一首歌）"})
+                     "text": "正常" if live else "没有"})
         return rows
 
     # ---- 操作按钮 ----
     def actions(self) -> list[dict]:
+        if not self.active():
+            return []
         folder = find_dir()
         if folder is None:
             return []
@@ -194,8 +223,9 @@ class NcmLink:
         if not done:
             out.append({
                 "id": "install", "label": "一键配置",
-                "text": "从官方发布页下载 BetterNCM 与 InfLink-rs（固定版本、校验 sha256），"
-                        "装进网易云。需要管理员授权，并重启网易云。",
+                "text": "选网易云点歌，要先配置“播放同步”：网易云自己不向系统报告歌名和进度，"
+                        "需要装两个第三方小插件（BetterNCM 与 InfLink-rs）。固定版本、校验 sha256，"
+                        "需要管理员授权，并要重启网易云。配好后才有下面的点歌设置。",
                 "confirm": "这会给网易云装两个第三方插件（BetterNCM 与 InfLink-rs），需要管理员授权，"
                           "并且要先关闭网易云、装完再打开。网易云升级后它们可能失效，"
                           "随时可以在这里卸载。\n\n怎么关闭网易云？",
@@ -203,11 +233,10 @@ class NcmLink:
         if dll_state(folder) == "ours" or plugin_present():
             out.append({
                 "id": "uninstall", "label": "卸载",
-                "text": "删掉上面装的两个文件，网易云恢复原样。",
+                "text": "播放同步已配置。要还原的话，删掉装的两个文件，网易云恢复原样。",
                 "confirm": "卸载需要先关闭网易云，并要管理员授权。\n\n怎么关闭网易云？",
                 "choices": [["auto", "帮我关闭并重新打开"], ["manual", "我已经自己关了"]]})
         return out
-
     def run(self, action: str, choice: str) -> str:
         if not self._lock.acquire(blocking=False):
             return "上一个操作还没完成"
@@ -261,17 +290,3 @@ class NcmLink:
             except OSError:
                 pass
 
-
-_instance: NcmLink | None = None
-
-
-def register(api) -> None:
-    global _instance
-    _instance = NcmLink(api)
-    api.on_status(_instance.status)
-    api.on_actions("一键配置", _instance.actions, _instance.run)
-
-
-def unregister() -> None:
-    global _instance
-    _instance = None

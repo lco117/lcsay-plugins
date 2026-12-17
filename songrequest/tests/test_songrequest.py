@@ -127,22 +127,34 @@ def test_skip_vip_can_be_turned_off():
     assert sr_netease.search(netease_client(songs), "稻香", skip_vip=False).id == "1"
 
 
-def test_status_rows_report_connection_and_client(monkeypatch):
+def test_status_rows_are_short_and_gated_by_ncm_setup(monkeypatch):
+    import sr_ncm
     api = FakeApi({})
     s = sr.SongRequest(api, netease_client([]))
-    monkeypatch.setattr(sr_netease, "client_installed", lambda: False)
+    s.ncm.status_rows = lambda: [{"name": "播放同步", "state": "bad", "text": "未配置"}]
+    monkeypatch.setattr(sr_ncm, "configured", lambda: False)
     rows = {r["name"]: r for r in s.status()}
-    assert rows["网易云搜索"]["state"] == "ok" and "ms" in rows["网易云搜索"]["text"]
-    assert rows["网易云客户端"]["state"] == "warn"
-    monkeypatch.setattr(sr_netease, "client_installed", lambda: True)
-    assert {r["name"]: r for r in s.status()}["网易云客户端"]["state"] == "ok"
+    assert rows["网易云搜索"]["state"] == "ok" and rows["网易云搜索"]["text"].endswith("ms")
+    assert rows["播放同步"]["state"] == "bad"
+    assert all(len(r["text"]) <= 12 for r in rows.values())   # 状态条要放进一行
 
     def boom(req):
         raise httpx.ConnectError("down")
     bad = sr.SongRequest(FakeApi({}), httpx.Client(transport=httpx.MockTransport(boom)))
+    bad.ncm.status_rows = lambda: []
     assert {r["name"]: r for r in bad.status()}["网易云搜索"]["state"] == "bad"
     sp = sr.SongRequest(FakeApi({"provider": "spotify"}), netease_client([]))
     assert sp.status()[0]["state"] == "bad"                # 没填 Client ID
+    assert sp.ncm.ready() and not sp.ncm.actions()          # 选 Spotify：不需要播放同步，也没有那个按钮
+
+
+def test_manifest_gates_settings_by_provider_and_ready():
+    cfg = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+    by = {f["key"]: f for f in cfg["settings"]}
+    assert "show_if" not in by["provider"] and by["provider"]["default"] == "netease"
+    assert by["spotify_client_id"]["show_if"] == {"provider": "spotify"}
+    assert by["skip_vip"]["show_if"] == {"provider": "netease", "@ready": True}
+    assert by["prefixes"]["show_if"] == {"@ready": True}
 
 
 def test_parse_lrc_and_pick_lines():
