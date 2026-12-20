@@ -222,7 +222,9 @@ class SongRequest:
         entry = {"label": song.label(), "title": song.title, "artist": song.artist,
                  "uri": netease.play_uri(song), "web_uri": netease.web_uri(song)}
         playing = self.api.now_playing()
-        if cfg["queue_mode"] and playing and playing.get("song_state") != "已暂停":
+        busy = bool(playing) and playing.get("song_state") != "已暂停"
+        # 网易云开着时再用 orpheus:// 打开会多出第二个客户端：不管有没有开「排队模式」都先排队
+        if busy and (cfg["queue_mode"] or (cfg["netease_open"] != "web" and netease.client_running())):
             place = self.songs.add(entry)
             if place:
                 self.api.notify(f"已加入队列（第 {place} 首）：{song.label()}")

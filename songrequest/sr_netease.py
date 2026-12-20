@@ -110,6 +110,20 @@ def client_installed() -> bool:
         return False
 
 
+def client_running() -> bool:
+    """网易云客户端现在是不是开着。用协议再开一次会多出第二个窗口，所以开着时不能再 open。"""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq cloudmusic.exe", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "cloudmusic.exe" in out.lower()
+
+
 def play_uri(song: Song) -> str:
     """网易云桌面客户端的协议：orpheus:// 后面跟 base64 的 JSON，cmd=play 直接开播。"""
     payload = json.dumps({"type": "song", "id": song.id, "cmd": "play"},
