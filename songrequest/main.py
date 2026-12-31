@@ -49,6 +49,12 @@ DEFAULTS = {
     "search_urls": {},            # 覆盖搜索页地址：{"qishui": "https://…{q}…"}
 }
 
+#: 各平台的客户端在系统媒体控件里的程序名片段
+PLAYERS = {"netease": ("cloudmusic",), "spotify": ("spotify",), "qqmusic": ("qqmusic",),
+           "qishui": ("soda",)}
+#: 选了「用浏览器打开网易云」时，歌是在浏览器里放的
+BROWSERS = ("chrome", "msedge", "firefox")
+
 
 class SongRequest:
     def __init__(self, api, client: httpx.Client | None = None) -> None:
@@ -81,6 +87,19 @@ class SongRequest:
         """当前配置，缺的项用默认值补上。每次都重新合并：设置页保存后宿主会让配置对象
         重读磁盘，启动时写进去的默认值就没了（曾因此点歌报 KeyError: 'channels'）。"""
         return {**DEFAULTS, **self.api.config()}
+
+    def follow_player(self, _changed: dict | None = None) -> None:
+        """歌名、歌词、排队和语音控制只认选中的那个平台，看视频时不会当成在放歌。
+
+        1.7.2 及以前的软件没有这个接口，还是系统当前显示谁就是谁。
+        """
+        if not hasattr(self.api, "use_player"):
+            return
+        cfg = self.cfg()
+        names = PLAYERS.get(str(cfg["provider"]), ())
+        if cfg["provider"] == "netease" and cfg["netease_open"] == "web":
+            names += BROWSERS
+        self.api.use_player(*names)
 
     def _save_refresh(self, token: str) -> None:
         self.api.config()["spotify_refresh_token"] = token
@@ -156,7 +175,7 @@ class SongRequest:
             elif action == "next":
                 self.skip()
             elif not self.api.media_control(action):
-                self.api.notify("没找到可控制的播放器（设置里的「音乐变量只认」选对了吗）")
+                self.api.notify("没找到正在运行的音乐软件（插件里的「音乐平台」选对了吗）")
             else:
                 self._tip({"pause": "已暂停", "play": "继续播放", "previous": "上一首"}[action])
             return True
@@ -382,6 +401,9 @@ def register(api) -> None:
         api.on_flags(lambda: {"ready": _instance.ncm.ready() if _instance else True})
     if hasattr(api, "on_list"):                     # 老版本的软件没有这个接口，只是少一个删除列表
         api.on_list("点歌队列", _instance.queue_rows, _instance.queue_remove)
+    _instance.follow_player()
+    if hasattr(api, "use_player"):
+        api.on("config", _instance.follow_player)
     api.board_variables("点歌", SongRequest.BOARD_ITEMS, _instance.board)
 
 

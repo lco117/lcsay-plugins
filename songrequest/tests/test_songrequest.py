@@ -385,3 +385,20 @@ def test_paused_song_neither_ends_nor_blocks_new_request(tmp_path):
     near_end = {"song": "甲", "song_seconds": 99.0, "song_total": "1:40", "song_left": "0:01"}
     assert q.finished(near_end) is True
     assert q.finished({**near_end, "song_state": "已暂停"}) is False
+
+
+def test_only_the_chosen_platform_counts():
+    api = FakeApi()
+    used = []
+    api.use_player = lambda *names: used.append(names)
+    s = sr.SongRequest(api, netease_client([]))
+    s.follow_player()
+    api._cfg["netease_open"] = "web"
+    s.follow_player({"netease_open": "web"})
+    api._cfg["provider"] = "spotify"
+    s.follow_player()
+    assert used == [("cloudmusic",), ("cloudmusic", *sr.BROWSERS), ("spotify",)]
+
+
+def test_old_app_without_use_player():
+    sr.SongRequest(FakeApi(), netease_client([])).follow_player()
